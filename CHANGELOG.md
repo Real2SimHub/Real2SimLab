@@ -491,6 +491,10 @@ The first public release: a unified platform for real-to-simulation.
   NVIDIA runtime and failed there; device indices set `HIP_VISIBLE_DEVICES`, and an index the
   host does not have is refused. An AMD CPU with integrated graphics beside an NVIDIA GPU keeps
   `--gpus`.
+- Video2World's SAPIEN (ManiSkill) evaluators on AMD hosts: their container gets no GPU and
+  SAPIEN renders on Mesa's lavapipe, on the CPU, as AMD Instinct GPUs have no graphics pipeline;
+  `r2s-video2world` takes Mesa from bookworm-backports, as Debian 12's own is too old for
+  SAPIEN 3.0.3.
 - Runtime images are pulled when missing (from the project's GitHub Container Registry, or
   registry mirrors through `R2S_IMAGE_MIRRORS`) or built locally; `r2s env unpack --from-url`
   brings an image to machines without Docker.
