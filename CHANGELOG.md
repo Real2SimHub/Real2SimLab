@@ -681,6 +681,12 @@ The first public release: a unified platform for real-to-simulation.
 - Environments can require accepting a license before they are built (`accept_terms`);
   `r2s env build all` skips those.
 - 4DCodeBench (the official scorer in its own image, plus frozen re-runs scored by Lab metrics).
+- 4DCodeBench on AMD GPUs (ROCm): Dockerfiles for the scorer and the agent's base image
+  (`docker/4dcodebench-rocm/`), built from the pinned checkout under the official tags; the
+  agent renders with Cycles on the CPU. A scorer built for ROCm that fails on the GPU (nvdiffrast's
+  `HIP error`, MIOpen running out of memory or failing internally) is an infrastructure error,
+  not the world's 0, as its CUDA errors already were; MIOpen statuses a bad input can cause
+  stay the world's result.
 - PhysCodeGym (Blender scene programs scored with the official pixel and motion metrics).
 - PhySimCode (2D simulated physics: the frozen program must regenerate the video; PhySimCode's
   own parameter recovery), with the `r2s-physimcode` image.
