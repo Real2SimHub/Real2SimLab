@@ -37,7 +37,7 @@ from real2simlab.benchmarks.video2world import (
     shared_data,
 )
 from real2simlab.errors import SetupError
-from real2simlab.sandbox.docker import bind_mount, docker_problem
+from real2simlab.sandbox.docker import bind_mount, docker_problem, gpu_arguments
 from real2simlab.sandbox.process import PROBE_TIMEOUT_S, run_captured, run_container
 from real2simlab.scoring.model import Headline
 from real2simlab.scoring.native import NativeScorer
@@ -269,7 +269,7 @@ class Video2WorldScorer(NativeScorer):
         if runtime.robodojo_assets:
             extra += mount(robodojo_assets(), ROBODOJO_ASSETS_TARGET)
         if runtime.scorer_gpu:
-            extra += ["--gpus", "all"]
+            extra += gpu_arguments("all")
         if runtime.image == ISAAC_ENVIRONMENT:
             extra += ["--shm-size", "8g"]  # Isaac Sim's renderer and PhysX share memory
 
