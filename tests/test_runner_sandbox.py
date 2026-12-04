@@ -407,6 +407,24 @@ def test_scorers_take_their_gpu_arguments_from_the_docker_backend(
     assert '"--gpus"' not in inspect.getsource(video2world)
 
 
+def test_sapien_evaluators_get_no_gpu_on_an_amd_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On an AMD host SAPIEN's Vulkan is lavapipe, so the ManiSkill evaluators' containers get no
+    GPU (RADV, from the render node, cannot render on CDNA); Isaac Sim still gets the ROCm devices,
+    and an NVIDIA host still gives SAPIEN its GPU."""
+    from real2simlab.benchmarks.video2world import FB, HAND, ROBODOJO, TWIN
+    from real2simlab.benchmarks.video2world.scorer import evaluator_gpu_arguments
+    from real2simlab.sandbox import docker
+
+    monkeypatch.setattr(docker, "KFD", tmp_path / "no-kfd")
+    assert evaluator_gpu_arguments(FB) == ["--gpus", "all"]
+    assert evaluator_gpu_arguments(TWIN) == []
+    kfd = _amd_host(tmp_path / "amd", monkeypatch, gpus=1)
+    assert evaluator_gpu_arguments(FB) == evaluator_gpu_arguments(HAND) == []
+    assert evaluator_gpu_arguments(ROBODOJO)[:2] == ["--device", str(kfd)]
+
+
 def test_docker_keeps_no_log_of_its_own_of_a_container(tmp_path: Path) -> None:
     """What a container prints reaches the Lab through the attached client, which keeps a
     bounded log; Docker's default log driver also kept all of it, without a limit, on the
