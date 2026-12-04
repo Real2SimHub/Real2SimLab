@@ -123,6 +123,9 @@ MACHINE_FAILURES = re.compile(
     r"|RuntimeError: can't start new thread"
     r"|(?:RuntimeError|AcceleratorError|OutOfMemoryError): (?:CUDA error|CUDA out of memory"
     r"|CUDA driver error|Cuda error|cudaError|CUBLAS_STATUS_|CUDNN_STATUS_|cuDNN error)"
+    r"|RuntimeError: HIP error: "  # nvdiffrast built for ROCm
+    r"|RuntimeError: miopenStatus(?:AllocFailed|InternalError|UnknownError|NotInitialized"
+    r"|VersionMismatch)"  # MIOpen, the bare status name torch raises on ROCm
     r"|RuntimeError: rasterisation needs a CUDA device$"  # no GPU in the container
     r"|FileNotFoundError: \[Errno 2\] No such file or directory: '(?:ffmpeg|ffprobe|scorer-vdb)'$"
 )
@@ -130,7 +133,10 @@ MACHINE_FAILURES = re.compile(
 scorer image, not the world (``<type>: <message>``, ``scorer/execution.py``): the disk or the
 quota full, the kernel's memory (ENOMEM), processes or open files exhausted, an I/O error, the
 GPU failed or missing, a tool missing from the image. Matched at the start, where the
-exception's own type and text are, never in a path or a name of the world further on.
+exception's own type and text are, never in a path or a name of the world further on. On ROCm,
+torch itself still says ``CUDA error`` / ``CUDA out of memory`` (hipBLAS as
+``CUDA error: HIPBLAS_STATUS_…``); MIOpen statuses a bad input can cause (``BadParm``,
+``InvalidValue``, ``NotImplemented``, ``UnsupportedOp``) stay the world's result.
 
 Not ``MemoryError``, with or without NumPy's ``Unable to allocate <size>``: one allocation fails
 so only when it asks for more than the machine can give at all, which the world decides (an

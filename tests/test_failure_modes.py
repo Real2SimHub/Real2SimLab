@@ -1627,6 +1627,15 @@ def _score_fdcb(
         ("metric", "RuntimeError: CUDA error: an illegal memory access was encountered"),
         ("metric", "AcceleratorError: CUDA error: out of memory"),
         ("metric", "RuntimeError: Cuda error: 2[cudaMalloc(&buffer, bytes);]"),
+        # the same on ROCm: torch keeps its CUDA texts, nvdiffrast and MIOpen have their own
+        ("metric", "OutOfMemoryError: CUDA out of memory. Tried to allocate 1048576.00 GiB. GPU 0 "
+                   "has a total capacity of 255.69 GiB of which 172.62 GiB is free."),
+        ("metric", "AcceleratorError: CUDA error: invalid device ordinal"),
+        ("metric", "RuntimeError: CUDA error: HIPBLAS_STATUS_EXECUTION_FAILED when calling "
+                   "`hipblasLtMatmul(ltHandle, computeDesc.descriptor(), &alpha_val, mat1_ptr)`"),
+        ("metric", "RuntimeError: HIP error: 2[hipMalloc(&buffer, bytes);]"),
+        ("metric", "RuntimeError: miopenStatusUnknownError"),
+        ("metric", "RuntimeError: miopenStatusAllocFailed"),
         # the scorer image without its tools
         ("gate", _raised(FileNotFoundError(2, os.strerror(2), "ffmpeg"))),
         ("gate", _raised(FileNotFoundError(2, os.strerror(2), "ffprobe"))),
@@ -1682,6 +1691,9 @@ def test_a_4dcodebench_measurement_that_did_not_finish_is_not_the_worlds_result(
         # what the world names, where an error quotes it, is not the error's own type and text
         ("metric", "ValueError: /runs/r2s/workspace/world/dynamics/OSError: [Errno 28] "
                    "CUDA error.npz: unknown members ['x']"),
+        ("metric", "ValueError: /runs/r2s/workspace/world/RuntimeError: HIP error: .npz: no frames"),
+        # an MIOpen status the input it was given can cause
+        ("metric", "RuntimeError: miopenStatusBadParm"),
         ("metric", "ValueError: /runs/r2s/workspace/world/cases/a/b/reference.mp4: no frames"),
         # a failed call this does not recognize stays the world's result
         ("gate", "KeyError: 'streams'"),
