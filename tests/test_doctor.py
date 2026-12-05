@@ -347,8 +347,10 @@ def test_docker_gpus_are_judged_by_docker_not_by_this_host(
 ) -> None:
     """This host's nvidia-smi fails (no driver here, or a sandbox without its devices) while
     Docker's daemon has GPUs: whether Docker runs GPU containers is found out through Docker."""
+    from real2simlab.sandbox import docker as docker_module
     from real2simlab.sandbox.docker import DockerBackend
 
+    monkeypatch.setattr(docker_module, "KFD", tmp_path / "no-kfd")  # an NVIDIA host
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     _script(bin_dir / "nvidia-smi", "echo 'NVIDIA-SMI has failed'\nexit 9\n")

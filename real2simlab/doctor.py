@@ -335,9 +335,13 @@ def docker_gpu_check(docker: str, images: Iterable[str]) -> Check:
     """Whether Docker runs GPU containers, found out through Docker itself: its GPUs are its
     daemon's (another machine with ``DOCKER_HOST``, or a host whose own ``nvidia-smi`` cannot
     run here), so what this host's driver says does not decide it. ``nvidia-smi`` is run in the
-    first of ``images`` that is built; with none, the configured runtime is all that is known."""
+    first of ``images`` that is built; with none, the configured runtime is all that is known.
+    On an AMD host the container gets the ROCm devices instead and must see ``/dev/kfd``."""
     from real2simlab.sandbox.base import get_backend
+    from real2simlab.sandbox.docker import KFD, amd_gpu_count, gpu_arguments
 
+    amd = KFD.exists()
+    query = ("ls", str(KFD)) if amd else GPU_QUERY
     problems = get_backend("docker").gpu_problems()
     if problems:
         return Check("gpu via docker", False, problems[0].message, problems[0].fix, required=False)
@@ -352,8 +356,8 @@ def docker_gpu_check(docker: str, images: Iterable[str]) -> Check:
             continue
         if built.returncode != 0:
             continue
-        command = [docker, "run", "--rm", "--network", "none", "--gpus", "all", image,
-                   *GPU_QUERY]  # fmt: skip
+        command = [docker, "run", "--rm", "--network", "none", *gpu_arguments("all"), image,
+                   *query]  # fmt: skip
         try:
             result = subprocess.run(
                 command, capture_output=True, text=True, check=False, timeout=180,
@@ -365,13 +369,15 @@ def docker_gpu_check(docker: str, images: Iterable[str]) -> Check:
                          required=False)  # fmt: skip
         output = (result.stdout.strip() or result.stderr.strip())[-300:]
         if result.returncode == 0 and output:
-            # every GPU's line (the whole output, not its cut), else what it printed
-            summary = gpu_summary(result.stdout) if result.stdout.strip() else output
+            if amd:
+                summary = f"{amd_gpu_count()} AMD GPU(s), {KFD} in the container"
+            else:  # every GPU's line (the whole output, not its cut), else what it printed
+                summary = gpu_summary(result.stdout) if result.stdout.strip() else output
             return Check("gpu via docker", True, f"ready ({summary})", required=False)
         return Check(
             "gpu via docker",
             False,
-            f"nvidia-smi in {image} with --gpus all failed (status {result.returncode}): {output}",
+            f"{' '.join(query)} in {image} with GPUs failed (status {result.returncode}): {output}",
             "install or repair the NVIDIA driver and Container Toolkit where the Docker daemon "
             "runs, then restart it",
             required=False,

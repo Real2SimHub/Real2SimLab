@@ -9,7 +9,24 @@ bubblewrap, NVIDIA GPUs). This page says what to expect elsewhere.
 | `docker` backend | yes | expected to work (see below) | inside WSL 2, with Docker Desktop's WSL integration or Docker Engine in WSL |
 | `bwrap` backend | yes | no (Linux only) | inside WSL 2 |
 | `local` backend | yes (no isolation) | yes (no isolation) | inside WSL 2 |
-| GPU tasks (Blender renders, 4DCodeBench) | NVIDIA, with the Container Toolkit | no | NVIDIA through WSL 2's GPU support (not verified) |
+| GPU tasks (Blender renders, 4DCodeBench) | NVIDIA, with the Container Toolkit; AMD with ROCm, `docker` backend only (see below) | no | NVIDIA through WSL 2's GPU support (not verified) |
+
+## AMD GPUs (ROCm)
+
+On a host with `/dev/kfd`, the `docker` backend gives GPU containers (twins, agents, the
+official scorers, `r2s doctor --gpu`) the ROCm device nodes `/dev/kfd` and `/dev/dri` and the
+groups that own them, instead of `--gpus`; no container toolkit is needed. Device indices
+(`gpus=0,1`) are HIP's and reach the container as `HIP_VISIBLE_DEVICES`; they follow the order
+of HIP's enumeration, which need not match `rocm-smi`'s card numbers. Your user must be able to
+read and write `/dev/kfd` (usually the `render` and `video` groups). The `bwrap` backend still
+binds NVIDIA devices only, and with `DOCKER_HOST` naming another machine this host's devices
+decide, not that machine's.
+
+Tested on AMD Instinct MI325X with the `docker` backend: the test suite passes, `r2s doctor
+--gpu` reports the GPUs, and a container asked for one index sees only that GPU. The
+4DCodeBench and Video2World scorers get their GPUs the same way but have not been run on AMD
+yet. Instinct GPUs have no graphics pipeline, so Blender's EEVEE gets no OpenGL context there
+and renders no frames; render with Cycles on the CPU (`scene.cycles.device = "CPU"`).
 
 ## macOS with Docker Desktop
 

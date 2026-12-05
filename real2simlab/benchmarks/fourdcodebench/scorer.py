@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from real2simlab.errors import SetupError
-from real2simlab.sandbox.docker import bind_mount, docker_problem
+from real2simlab.sandbox.docker import bind_mount, docker_problem, gpu_arguments
 from real2simlab.sandbox.process import (
     PROBE_TIMEOUT_S,
     run_captured,
@@ -407,7 +407,7 @@ class FourDCodeBenchScorer(NativeScorer):
         else:
             script = score
         run_args = [
-            "--rm", "--gpus", "all", "--network", "none",
+            "--rm", *gpu_arguments("all"), "--network", "none",
             "--user", f"{os.getuid()}:{os.getgid()}", "--entrypoint", "bash",
             *mounts, self.image, "-c", script,
         ]  # fmt: skip

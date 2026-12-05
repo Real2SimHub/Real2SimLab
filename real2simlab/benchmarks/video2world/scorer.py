@@ -37,7 +37,7 @@ from real2simlab.benchmarks.video2world import (
     shared_data,
 )
 from real2simlab.errors import SetupError
-from real2simlab.sandbox.docker import bind_mount, docker_problem
+from real2simlab.sandbox.docker import bind_mount, docker_problem, gpu_arguments
 from real2simlab.sandbox.process import PROBE_TIMEOUT_S, run_captured, run_container
 from real2simlab.scoring.model import Headline
 from real2simlab.scoring.native import NativeScorer
@@ -68,6 +68,17 @@ def _docker() -> str:
     from real2simlab.sandbox.docker import docker_binary
 
     return docker_binary() or "docker"
+
+
+def evaluator_gpu_arguments(runtime: Evaluator) -> list[str]:
+    """The GPUs the evaluator's container gets. On an AMD host SAPIEN's Vulkan device is Mesa's
+    lavapipe, on the CPU: the GPU's render node would add RADV, which SAPIEN prefers and which
+    cannot render on GPUs without a graphics pipeline (CDNA)."""
+    from real2simlab.sandbox.docker import KFD
+
+    if not runtime.scorer_gpu or (runtime.image == ENVIRONMENT and KFD.exists()):
+        return []
+    return gpu_arguments("all")
 
 
 def _image(environment: str = ENVIRONMENT) -> str:
@@ -268,8 +279,7 @@ class Video2WorldScorer(NativeScorer):
                 shutil.copytree(source, data / relative, dirs_exist_ok=True)
         if runtime.robodojo_assets:
             extra += mount(robodojo_assets(), ROBODOJO_ASSETS_TARGET)
-        if runtime.scorer_gpu:
-            extra += ["--gpus", "all"]
+        extra += evaluator_gpu_arguments(runtime)
         if runtime.image == ISAAC_ENVIRONMENT:
             extra += ["--shm-size", "8g"]  # Isaac Sim's renderer and PhysX share memory
 
