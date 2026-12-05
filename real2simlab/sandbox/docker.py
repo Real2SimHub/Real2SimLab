@@ -87,6 +87,48 @@ def _csv_field(text: str) -> str:
     return text
 
 
+KFD = Path("/dev/kfd")
+"""The ROCm compute device: a host that has it gives containers AMD GPUs by device, not with
+``--gpus`` (which needs the NVIDIA container runtime)."""
+DRI = Path("/dev/dri")
+KFD_TOPOLOGY = Path("/sys/class/kfd/kfd/topology/nodes")
+
+
+def amd_gpu_count() -> int:
+    """How many AMD GPUs the ROCm driver exposes: its topology nodes with a GPU (CPU nodes have
+    ``gpu_id`` 0). HIP numbers the same GPUs 0 to N-1."""
+    if not KFD_TOPOLOGY.is_dir():
+        return 0
+    return sum(
+        1 for gpu_id in KFD_TOPOLOGY.glob("*/gpu_id") if gpu_id.read_text().strip() not in ("", "0")
+    )
+
+
+def gpu_arguments(gpus: str) -> list[str]:
+    """The ``docker run`` options that give a container the GPUs ``gpus`` selects: ``all`` or
+    device indices such as ``0,1``.
+
+    On an AMD host (one with ``/dev/kfd``) the container gets the ROCm device nodes, the groups
+    that own them (by number: the container runs as the host user, and the image may not know
+    the group's name), and, for indices, ``HIP_VISIBLE_DEVICES``: the indices are HIP's, as they
+    are CUDA's with ``--gpus device=`` on NVIDIA, not ``rocm-smi`` card numbers."""
+    if not KFD.exists():
+        return ["--gpus", "all" if gpus == "all" else f'"device={gpus}"']
+    arguments = ["--device", str(KFD), "--device", str(DRI)]
+    nodes = [KFD, *sorted(DRI.glob("renderD*"))]
+    for gid in sorted({node.stat().st_gid for node in nodes}):
+        arguments += ["--group-add", str(gid)]
+    if gpus != "all":
+        count = amd_gpu_count()
+        if any(int(index) >= count for index in gpus.split(",")):
+            raise SetupError(
+                f"GPUs {gpus} were asked for, but this host has {count} AMD GPU(s)",
+                fix=f"choose HIP device indices from 0 to {count - 1}, or gpus=all",
+            )
+        arguments += ["--env", f"HIP_VISIBLE_DEVICES={gpus}"]
+    return arguments
+
+
 def docker_binary() -> str | None:
     return os.environ.get(DOCKER_ENV) or shutil.which("docker")
 
@@ -243,6 +285,16 @@ class DockerBackend(Backend):
         result = self._info("{{json .Runtimes}}")
         if isinstance(result, ReadinessProblem):  # Docker itself did not answer
             return [result]
+        if KFD.exists():
+            if os.access(KFD, os.R_OK | os.W_OK):
+                return []
+            return [
+                ReadinessProblem(
+                    f"{KFD} is not readable and writable by this user",
+                    "add yourself to the groups that own /dev/kfd and /dev/dri/renderD* "
+                    "(usually render and video): sudo usermod -aG render,video $USER",
+                )
+            ]
         if "nvidia" not in result.stdout:
             return [
                 ReadinessProblem(
@@ -327,8 +379,7 @@ class DockerBackend(Backend):
             memory = f"{spec.limits.memory_mb}m"
             command += ["--memory", memory, "--memory-swap", memory]
         if spec.limits.gpus is not None:
-            gpus = "all" if spec.limits.gpus == "all" else f'"device={spec.limits.gpus}"'
-            command += ["--gpus", gpus]
+            command += gpu_arguments(spec.limits.gpus)
         for path in spec.tmpfs:
             # mode=1777: writable by the container user even when the image has the directory
             # (runc would give the tmpfs that directory's mode, e.g. root-only 0755)
