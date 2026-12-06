@@ -74,9 +74,9 @@ def evaluator_gpu_arguments(runtime: Evaluator) -> list[str]:
     """The GPUs the evaluator's container gets. On an AMD host SAPIEN's Vulkan device is Mesa's
     lavapipe, on the CPU: the GPU's render node would add RADV, which SAPIEN prefers and which
     cannot render on GPUs without a graphics pipeline (CDNA)."""
-    from real2simlab.sandbox.docker import KFD
+    from real2simlab.sandbox.docker import is_rocm_host
 
-    if not runtime.scorer_gpu or (runtime.image == ENVIRONMENT and KFD.exists()):
+    if not runtime.scorer_gpu or (runtime.image == ENVIRONMENT and is_rocm_host()):
         return []
     return gpu_arguments("all")
 

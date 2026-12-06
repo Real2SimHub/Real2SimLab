@@ -513,6 +513,10 @@ def test_sapien_evaluators_get_no_gpu_on_an_amd_host(
     kfd = _amd_host(tmp_path / "amd", monkeypatch, gpus=1)
     assert evaluator_gpu_arguments(FB) == evaluator_gpu_arguments(HAND) == []
     assert evaluator_gpu_arguments(ROBODOJO)[:2] == ["--device", str(kfd)]
+    nvidiactl = tmp_path / "nvidiactl"  # an AMD CPU's integrated graphics beside an NVIDIA GPU
+    nvidiactl.touch()
+    monkeypatch.setattr(docker, "NVIDIA_CTL", nvidiactl)
+    assert evaluator_gpu_arguments(FB) == ["--gpus", "all"]
 
 
 def test_docker_keeps_no_log_of_its_own_of_a_container(tmp_path: Path) -> None:
