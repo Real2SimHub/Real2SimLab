@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import socket
 import sys
 import threading
@@ -336,6 +337,7 @@ def _amd_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gpus: int) -> Pat
         (topology / str(node)).mkdir(parents=True)
         (topology / str(node) / "gpu_id").write_text(gpu_id + "\n")
     monkeypatch.setattr(docker, "KFD", kfd)
+    monkeypatch.setattr(docker, "NVIDIA_CTL", tmp_path / "no-nvidiactl")
     monkeypatch.setattr(docker, "DRI", dri)
     monkeypatch.setattr(docker, "KFD_TOPOLOGY", topology)
     return kfd
@@ -362,6 +364,94 @@ def test_gpu_arguments_follow_the_host(tmp_path: Path, monkeypatch: pytest.Monke
     command = DockerBackend(docker="docker").command(spec, "name")
     assert "--gpus" not in command and "HIP_VISIBLE_DEVICES=1" in command
     assert command[command.index("--device") + 1] == str(kfd)
+
+
+def _docker_with_runtimes(path: Path, runtimes: str) -> str:
+    """A ``docker`` whose ``docker info`` reports the daemon's ``runtimes`` (JSON)."""
+    path.write_text(f"#!/bin/sh\necho '{runtimes}'\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_an_amd_cpu_with_an_nvidia_gpu_keeps_gpus_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An AMD CPU's integrated Radeon graphics give the host ``/dev/kfd`` (and a GPU node in the
+    ROCm topology) beside a discrete NVIDIA GPU: containers keep ``--gpus`` for that GPU, and
+    the NVIDIA runtime makes Docker GPU-ready."""
+    from real2simlab.sandbox import docker
+    from real2simlab.sandbox.docker import DockerBackend, gpu_arguments
+
+    _amd_host(tmp_path / "hybrid", monkeypatch, gpus=1)
+    nvidiactl = tmp_path / "nvidiactl"
+    nvidiactl.touch()
+    monkeypatch.setattr(docker, "NVIDIA_CTL", nvidiactl)
+    assert gpu_arguments("all") == ["--gpus", "all"]
+    assert gpu_arguments("0") == ["--gpus", '"device=0"']
+    nvidia = _docker_with_runtimes(tmp_path / "docker", '{"nvidia":{},"runc":{}}')
+    assert DockerBackend(docker=nvidia).gpu_problems() == []
+
+
+def test_an_nvidia_runtime_is_ready_before_this_hosts_rocm_devices_are_judged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A daemon with the NVIDIA runtime (``DOCKER_HOST`` naming another machine) is GPU-ready
+    whatever this AMD host's own ``/dev/kfd`` allows."""
+    from real2simlab.sandbox.docker import DockerBackend
+
+    kfd = _amd_host(tmp_path / "amd", monkeypatch, gpus=1)
+    kfd.chmod(0)
+    nvidia = _docker_with_runtimes(tmp_path / "docker", '{"nvidia":{},"runc":{}}')
+    assert DockerBackend(docker=nvidia).gpu_problems() == []
+
+
+def test_an_amd_host_needs_its_render_nodes_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``/dev/kfd`` alone does not run a GPU container: the render nodes must be readable and
+    writable too, and the problem names the ones that are not."""
+    from real2simlab.sandbox.docker import DockerBackend
+
+    if os.geteuid() == 0:
+        pytest.skip("root reads and writes every device node")
+    kfd = _amd_host(tmp_path / "amd", monkeypatch, gpus=1)
+    runc = _docker_with_runtimes(tmp_path / "docker", '{"runc":{}}')
+    assert DockerBackend(docker=runc).gpu_problems() == []
+    render = kfd.with_name("dri") / "renderD128"
+    render.chmod(0o400)
+    (problem,) = DockerBackend(docker=runc).gpu_problems()
+    assert str(render) in problem.message and str(kfd) not in problem.message
+    assert "render,video" in (problem.fix or "")
+
+
+@pytest.mark.parametrize(
+    ("gpus", "gpu_count", "message"),
+    [
+        ("0", 0, "no AMD GPU"),
+        ("-1", 2, "not device indices"),
+        ("first", 2, "not device indices"),
+        ("0,,1", 2, "not device indices"),
+    ],
+)
+def test_gpu_indices_an_amd_host_cannot_give_are_refused(
+    gpus: str, gpu_count: int, message: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from real2simlab.errors import SetupError
+    from real2simlab.sandbox.docker import gpu_arguments
+
+    _amd_host(tmp_path / "amd", monkeypatch, gpus=gpu_count)
+    with pytest.raises(SetupError, match=message) as refused:
+        gpu_arguments(gpus)
+    assert "-1" not in (refused.value.fix or "")
+
+
+def test_gpu_indices_with_spaces_reach_the_container_without_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from real2simlab.sandbox.docker import gpu_arguments
+
+    _amd_host(tmp_path / "amd", monkeypatch, gpus=2)
+    assert gpu_arguments("0, 1")[-2:] == ["--env", "HIP_VISIBLE_DEVICES=0,1"]
 
 
 def test_scorers_take_their_gpu_arguments_from_the_docker_backend(

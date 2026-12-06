@@ -910,6 +910,7 @@ def test_agent_gpus_option() -> None:
 
     assert get_method("fake_agent", gpus="none").agent_options.gpus is None  # type: ignore[attr-defined]
     assert get_method("fake_agent", gpus="0,1").agent_options.gpus == "0,1"  # type: ignore[attr-defined]
+    assert get_method("fake_agent", gpus="0, 1").agent_options.gpus == "0,1"  # type: ignore[attr-defined]
     with pytest.raises(Exception, match="gpus must be"):
         get_method("fake_agent", gpus="first")
 

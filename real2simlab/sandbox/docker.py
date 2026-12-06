@@ -90,8 +90,16 @@ def _csv_field(text: str) -> str:
 KFD = Path("/dev/kfd")
 """The ROCm compute device: a host that has it gives containers AMD GPUs by device, not with
 ``--gpus`` (which needs the NVIDIA container runtime)."""
+NVIDIA_CTL = Path("/dev/nvidiactl")
 DRI = Path("/dev/dri")
 KFD_TOPOLOGY = Path("/sys/class/kfd/kfd/topology/nodes")
+
+
+def is_rocm_host() -> bool:
+    """Whether containers get their GPUs through ROCm: ``/dev/kfd`` without the NVIDIA driver.
+    An AMD CPU's integrated Radeon graphics give a host ``/dev/kfd`` too, so a host with both
+    keeps ``--gpus`` for its discrete NVIDIA GPU."""
+    return KFD.exists() and not NVIDIA_CTL.exists()
 
 
 def amd_gpu_count() -> int:
@@ -108,18 +116,30 @@ def gpu_arguments(gpus: str) -> list[str]:
     """The ``docker run`` options that give a container the GPUs ``gpus`` selects: ``all`` or
     device indices such as ``0,1``.
 
-    On an AMD host (one with ``/dev/kfd``) the container gets the ROCm device nodes, the groups
+    On an AMD host (:func:`is_rocm_host`) the container gets the ROCm device nodes, the groups
     that own them (by number: the container runs as the host user, and the image may not know
     the group's name), and, for indices, ``HIP_VISIBLE_DEVICES``: the indices are HIP's, as they
     are CUDA's with ``--gpus device=`` on NVIDIA, not ``rocm-smi`` card numbers."""
-    if not KFD.exists():
+    if gpus != "all":
+        parts = [part.strip() for part in gpus.split(",")]
+        if not all(part.isdigit() for part in parts):
+            raise SetupError(
+                f"GPUs {gpus!r} were asked for: not device indices",
+                fix="give device indices such as 0,1, or gpus=all",
+            )
+        gpus = ",".join(parts)
+    if not is_rocm_host():
         return ["--gpus", "all" if gpus == "all" else f'"device={gpus}"']
     arguments = ["--device", str(KFD), "--device", str(DRI)]
-    nodes = [KFD, *sorted(DRI.glob("renderD*"))]
-    for gid in sorted({node.stat().st_gid for node in nodes}):
+    for gid in sorted({node.stat().st_gid for node in [KFD, *render_nodes()]}):
         arguments += ["--group-add", str(gid)]
     if gpus != "all":
         count = amd_gpu_count()
+        if count == 0:
+            raise SetupError(
+                f"GPUs {gpus} were asked for, but ROCm shows no AMD GPU on this host",
+                fix=f"check the amdgpu driver ({KFD_TOPOLOGY} lists no GPU node), or gpus=all",
+            )
         if any(int(index) >= count for index in gpus.split(",")):
             raise SetupError(
                 f"GPUs {gpus} were asked for, but this host has {count} AMD GPU(s)",
@@ -127,6 +147,10 @@ def gpu_arguments(gpus: str) -> list[str]:
             )
         arguments += ["--env", f"HIP_VISIBLE_DEVICES={gpus}"]
     return arguments
+
+
+def render_nodes() -> list[Path]:
+    return sorted(DRI.glob("renderD*"))
 
 
 def docker_binary() -> str | None:
@@ -285,25 +309,30 @@ class DockerBackend(Backend):
         result = self._info("{{json .Runtimes}}")
         if isinstance(result, ReadinessProblem):  # Docker itself did not answer
             return [result]
-        if KFD.exists():
-            if os.access(KFD, os.R_OK | os.W_OK):
+        if "nvidia" in result.stdout:
+            return []
+        if is_rocm_host():
+            denied = [
+                str(node)
+                for node in [KFD, *render_nodes()]
+                if not os.access(node, os.R_OK | os.W_OK)
+            ]
+            if not denied:
                 return []
             return [
                 ReadinessProblem(
-                    f"{KFD} is not readable and writable by this user",
+                    f"this user cannot read and write {', '.join(denied)}",
                     "add yourself to the groups that own /dev/kfd and /dev/dri/renderD* "
                     "(usually render and video): sudo usermod -aG render,video $USER",
                 )
             ]
-        if "nvidia" not in result.stdout:
-            return [
-                ReadinessProblem(
-                    "the NVIDIA container runtime is not configured",
-                    "install the NVIDIA Container Toolkit, then: sudo nvidia-ctk runtime "
-                    "configure --runtime=docker && sudo systemctl restart docker",
-                )
-            ]
-        return []
+        return [
+            ReadinessProblem(
+                "the NVIDIA container runtime is not configured",
+                "install the NVIDIA Container Toolkit, then: sudo nvidia-ctk runtime "
+                "configure --runtime=docker && sudo systemctl restart docker",
+            )
+        ]
 
     def resolve_image(self, reference: str) -> ResolvedImage:
         if reference in self._images:

@@ -338,10 +338,11 @@ def docker_gpu_check(docker: str, images: Iterable[str]) -> Check:
     first of ``images`` that is built; with none, the configured runtime is all that is known.
     On an AMD host the container gets the ROCm devices instead and must see ``/dev/kfd``."""
     from real2simlab.sandbox.base import get_backend
-    from real2simlab.sandbox.docker import KFD, amd_gpu_count, gpu_arguments
+    from real2simlab.sandbox.docker import KFD, amd_gpu_count, gpu_arguments, is_rocm_host
 
-    amd = KFD.exists()
+    amd = is_rocm_host()
     query = ("ls", str(KFD)) if amd else GPU_QUERY
+    stack = "the amdgpu driver" if amd else "the NVIDIA driver and Container Toolkit"
     problems = get_backend("docker").gpu_problems()
     if problems:
         return Check("gpu via docker", False, problems[0].message, problems[0].fix, required=False)
@@ -365,7 +366,7 @@ def docker_gpu_check(docker: str, images: Iterable[str]) -> Check:
             )  # fmt: skip
         except (OSError, subprocess.TimeoutExpired) as error:
             return Check("gpu via docker", False, f"a GPU container did not finish: {error}",
-                         "check the NVIDIA Container Toolkit and the daemon's driver",
+                         f"check {stack} where the Docker daemon runs",
                          required=False)  # fmt: skip
         output = (result.stdout.strip() or result.stderr.strip())[-300:]
         if result.returncode == 0 and output:
@@ -378,15 +379,16 @@ def docker_gpu_check(docker: str, images: Iterable[str]) -> Check:
             "gpu via docker",
             False,
             f"{' '.join(query)} in {image} with GPUs failed (status {result.returncode}): {output}",
-            "install or repair the NVIDIA driver and Container Toolkit where the Docker daemon "
-            "runs, then restart it",
+            f"install or repair {stack} where the Docker daemon runs, then restart it",
             required=False,
         )
+    configured = (
+        f"{KFD} and the render nodes are usable"
+        if amd
+        else "the NVIDIA container runtime is configured"
+    )
     return Check(
-        "gpu via docker",
-        True,
-        "the NVIDIA container runtime is configured (not tried: no Lab image is built)",
-        required=False,
+        "gpu via docker", True, f"{configured} (not tried: no Lab image is built)", required=False
     )
 
 

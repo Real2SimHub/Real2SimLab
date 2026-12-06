@@ -370,6 +370,31 @@ def test_docker_gpus_are_judged_by_docker_not_by_this_host(
     assert not checks["gpu via bwrap"]["ok"]  # bwrap uses this host's driver and devices
 
 
+def test_docker_gpus_on_an_amd_host_are_not_told_about_nvidia(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """On a ROCm host the GPU check's failures and its untried state name the ROCm devices and
+    driver, not the NVIDIA Container Toolkit."""
+    from real2simlab.doctor import docker_gpu_check
+    from real2simlab.sandbox import docker as docker_module
+
+    kfd = tmp_path / "kfd"
+    kfd.touch()
+    (tmp_path / "dri").mkdir()
+    monkeypatch.setattr(docker_module, "KFD", kfd)
+    monkeypatch.setattr(docker_module, "NVIDIA_CTL", tmp_path / "no-nvidiactl")
+    monkeypatch.setattr(docker_module, "DRI", tmp_path / "dri")
+    docker = str(_script(tmp_path / "docker", FAKE_DOCKER))
+    monkeypatch.setenv("R2S_DOCKER", docker)
+    monkeypatch.setenv("R2S_FAKE_GPU_STATUS", "1")
+    failed = docker_gpu_check(docker, ["r2s-python"])
+    untried = docker_gpu_check(docker, [])
+    assert not failed.ok and "amdgpu" in (failed.fix or ""), failed
+    assert untried.ok and str(kfd) in untried.detail, untried
+    for check in (failed, untried):
+        assert "NVIDIA" not in check.detail + (check.fix or ""), check
+
+
 CANNOT_CONNECT = (
     "echo 'Cannot connect to the Docker daemon at unix:///nonexistent. Is the docker daemon "
     "running?' >&2\nexit 1\n"

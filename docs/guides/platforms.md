@@ -13,14 +13,16 @@ bubblewrap, NVIDIA GPUs). This page says what to expect elsewhere.
 
 ## AMD GPUs (ROCm)
 
-On a host with `/dev/kfd`, the `docker` backend gives GPU containers (twins, agents, the
-official scorers, `r2s doctor --gpu`) the ROCm device nodes `/dev/kfd` and `/dev/dri` and the
-groups that own them, instead of `--gpus`; no container toolkit is needed. Device indices
-(`gpus=0,1`) are HIP's and reach the container as `HIP_VISIBLE_DEVICES`; they follow the order
-of HIP's enumeration, which need not match `rocm-smi`'s card numbers. Your user must be able to
-read and write `/dev/kfd` (usually the `render` and `video` groups). The `bwrap` backend still
-binds NVIDIA devices only, and with `DOCKER_HOST` naming another machine this host's devices
-decide, not that machine's.
+On a host with `/dev/kfd` and without the NVIDIA driver (`/dev/nvidiactl`), the `docker`
+backend gives GPU containers (twins, agents, the official scorers, `r2s doctor --gpu`) the ROCm
+device nodes `/dev/kfd` and `/dev/dri` and the groups that own them, instead of `--gpus`; no
+container toolkit is needed. A host with both (an AMD CPU's integrated Radeon graphics beside an
+NVIDIA GPU) keeps `--gpus`. Device indices (`gpus=0,1`) are HIP's and reach the container as
+`HIP_VISIBLE_DEVICES`; they follow the order of HIP's enumeration, which need not match
+`rocm-smi`'s card numbers. Your user must be able to read and write `/dev/kfd` and
+`/dev/dri/renderD*` (usually the `render` and `video` groups). The `bwrap` backend still binds
+NVIDIA devices only, and with `DOCKER_HOST` naming another machine this host's devices decide
+the container options, not that machine's.
 
 Tested on AMD Instinct MI325X with the `docker` backend: the test suite passes, `r2s doctor
 --gpu` reports the GPUs, and a container asked for one index sees only that GPU. The
