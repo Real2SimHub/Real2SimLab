@@ -27,9 +27,8 @@ the container options, not that machine's.
 Tested on AMD Instinct MI325X with the `docker` backend: the test suite passes, `r2s doctor
 --gpu` reports the GPUs, and a container asked for one index sees only that GPU. The
 4DCodeBench scorer and agent get their GPUs the same way, from images built for ROCm
-([4DCodeBench](../benchmarks/fourdcodebench.md#amd-gpus-rocm)); the Video2World scorer has not
-been run on AMD yet. Instinct GPUs have no graphics pipeline, so Blender's EEVEE gets no OpenGL context there
-and renders no frames; render with Cycles on the CPU (`scene.cycles.device = "CPU"`).
+([4DCodeBench](../benchmarks/fourdcodebench.md#amd-gpus-rocm)). Instinct GPUs have no graphics
+pipeline, so Blender's EEVEE gets no OpenGL context there and renders no frames; render with Cycles on the CPU (`scene.cycles.device = "CPU"`).
 
 ## macOS with Docker Desktop
 

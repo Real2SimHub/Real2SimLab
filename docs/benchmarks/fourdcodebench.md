@@ -58,26 +58,48 @@ protocol) and one frozen re-run.
 
 ## AMD GPUs (ROCm)
 
-On AMD Instinct MI300-series GPUs (gfx942), build the scorer and the agent's base image from the
-Lab's ROCm Dockerfiles in `docker/4dcodebench-rocm/` instead; the official agent Dockerfile
-builds on the base unchanged. The images keep their tags, so the scorer plugin and
-`--method codex:image=4dcb/agent:dev` use them as they are, and the `docker` backend gives
-their containers the GPUs ([AMD GPUs](../guides/platforms.md#amd-gpus-rocm)):
+On AMD Instinct GPUs, build the scorer and the agent's base image from ROCm variants of the
+official Dockerfiles, written next to them in your checkout by the edits below (the Lab ships no
+copy of 4DCodeBench's files); the official agent Dockerfile builds on the base unchanged. The
+images keep their tags, so the scorer plugin and `--method codex:image=4dcb/agent:dev` use them
+as they are, and the `docker` backend gives their containers the GPUs
+([AMD GPUs](../guides/platforms.md#amd-gpus-rocm)). Set `GPU_ARCH` to your GPU's architecture
+(`rocminfo | grep -m1 -o 'gfx[0-9a-f]*'`; gfx942 for MI300-series):
 
+<!-- rocm-build -->
 ```bash
-LAB_DOCKER=$(python -c "from real2simlab.envs import dockerfiles_root; print(dockerfiles_root())")
 cd ~/.cache/real2simlab/vendor/4DCodeBench@6c466be34107
-docker build -t 4dcb/sim-base:dev -f "$LAB_DOCKER/4dcodebench-rocm/sim-base.Dockerfile" .
-docker build -t 4dcb/agent:dev    -f harness/agent/Dockerfile .
-docker build -t 4dcb/scorer:dev   -f "$LAB_DOCKER/4dcodebench-rocm/scorer.Dockerfile" .
+GPU_ARCH=gfx942
+ROCM_IMAGE=rocm/dev-ubuntu-24.04:7.2.4-complete
+ROCM_WHEELS=https://download.pytorch.org/whl/rocm7.2
+sed -e "s#^FROM nvidia/cuda:.*#FROM $ROCM_IMAGE#" \
+    -e '/NVIDIA_VISIBLE_DEVICES\|NVIDIA_DRIVER_CAPABILITIES/d' \
+    -e "s#install --no-cache-dir bpy==5.2.0 torch==2.13.0 #install --no-cache-dir --extra-index-url $ROCM_WHEELS bpy==5.2.0 torch==2.13.0+rocm7.2 #" \
+    harness/base/Dockerfile > harness/base/Dockerfile.rocm
+sed -e 's#^nvdiffrast @ .*#nvdiffrast @ git+https://github.com/PhysicalAI-AIM/nvdiffrast@11e84cc179f8afa52e4e31d0b40a99df5f629f63#' \
+    -e 's#^flex-gemm @ .*#flex-gemm @ git+https://github.com/PhysicalAI-AIM/FlexGEMM@c8939d6a35c0e24b68db7dd959ff80d49dae14a7#' \
+    harness/scorer/requirements-cuda.txt > harness/scorer/requirements-rocm.txt
+sed -e "s#^FROM pytorch/pytorch:.*#FROM $ROCM_IMAGE#" \
+    -e '/^ENV DEBIAN_FRONTEND/i ARG GPU_ARCH=gfx942' \
+    -e '/NVIDIA_VISIBLE_DEVICES\|NVIDIA_DRIVER_CAPABILITIES/d' \
+    -e 's#TORCH_CUDA_ARCH_LIST=.*#PYTORCH_ROCM_ARCH=${GPU_ARCH} GPU_ARCHS=${GPU_ARCH}#' \
+    -e 's#^    ffmpeg \\$#    python3 python3-dev python3-pip python-is-python3 ffmpeg \\#' \
+    -e "/^COPY harness\/scorer\/requirements/i RUN pip install --no-cache-dir torch==2.13.0 torchvision==0.28.0 --index-url $ROCM_WHEELS" \
+    -e 's#requirements/requirements-cuda.txt#requirements/requirements-rocm.txt#' \
+    harness/scorer/Dockerfile > harness/scorer/Dockerfile.rocm
+docker build -t 4dcb/sim-base:dev -f harness/base/Dockerfile.rocm .
+docker build -t 4dcb/agent:dev -f harness/agent/Dockerfile .
+docker build -t 4dcb/scorer:dev --build-arg GPU_ARCH="$GPU_ARCH" -f harness/scorer/Dockerfile.rocm .
 ```
+<!-- /rocm-build -->
 
-- **Scorer:** `rocm/dev-ubuntu-24.04:7.2.4-complete`, the pinned torch 2.13.0 as its ROCm 7.2
-  wheel, ROCm ports of nvdiffrast
-  ([`ZJLi2013/nvdiffrast@11e84cc`](https://github.com/ZJLi2013/nvdiffrast/tree/11e84cc)) and
-  FlexGEMM ([`ZJLi2013/FlexGEMM@c8939d6`](https://github.com/ZJLi2013/FlexGEMM/tree/c8939d6)),
-  and pytorch3d built from its pinned commit through torch's hipify. It is built for gfx942
-  (`PYTORCH_ROCM_ARCH`, `GPU_ARCHS`); change both for another architecture.
+- **Scorer:** `rocm/dev-ubuntu-24.04:7.2.4-complete` with Python, the pinned torch 2.13.0 and
+  torchvision 0.28.0 as their ROCm 7.2 wheels, ROCm ports of nvdiffrast
+  ([`PhysicalAI-AIM/nvdiffrast@11e84cc`](https://github.com/PhysicalAI-AIM/nvdiffrast/tree/11e84cc179f8afa52e4e31d0b40a99df5f629f63))
+  and FlexGEMM
+  ([`PhysicalAI-AIM/FlexGEMM@c8939d6`](https://github.com/PhysicalAI-AIM/FlexGEMM/tree/c8939d6a35c0e24b68db7dd959ff80d49dae14a7)),
+  and pytorch3d built from its pinned commit through torch's hipify, for the architecture
+  `GPU_ARCH` names (`PYTORCH_ROCM_ARCH`, `GPU_ARCHS`).
 - **Agent:** only PyTorch moves to ROCm; Blender 5.2, bpy, Taichi and Warp keep their pins and run
   on the CPU. Blender 5.2's Cycles HIP takes RDNA GPUs only, so Instinct GPUs give Cycles no
   device: tell the agent in the task statement to render with `scene.cycles.device = "CPU"` at

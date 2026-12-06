@@ -681,9 +681,9 @@ The first public release: a unified platform for real-to-simulation.
 - Environments can require accepting a license before they are built (`accept_terms`);
   `r2s env build all` skips those.
 - 4DCodeBench (the official scorer in its own image, plus frozen re-runs scored by Lab metrics).
-- 4DCodeBench on AMD GPUs (ROCm): Dockerfiles for the scorer and the agent's base image
-  (`docker/4dcodebench-rocm/`), built from the pinned checkout under the official tags; the
-  agent renders with Cycles on the CPU. A scorer built for ROCm that fails on the GPU (nvdiffrast's
+- 4DCodeBench on AMD GPUs (ROCm): edits that turn the pinned checkout's scorer and agent-base
+  Dockerfiles into ROCm variants, built under the official tags
+  (`docs/benchmarks/fourdcodebench.md`); the agent renders with Cycles on the CPU. A scorer built for ROCm that fails on the GPU (nvdiffrast's
   `HIP error`, MIOpen running out of memory or failing internally) is an infrastructure error,
   not the world's 0, as its CUDA errors already were; MIOpen statuses a bad input can cause
   stay the world's result.
