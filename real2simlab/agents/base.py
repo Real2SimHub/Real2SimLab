@@ -92,9 +92,12 @@ class AgentOptions(MethodOptions):
     def _check_gpus(cls, value: str | None) -> str | None:
         if value is None or value.strip().lower() == "none":
             return None
-        if value != "all" and not all(part.strip().isdigit() for part in value.split(",")):
+        if value == "all":
+            return value
+        parts = [part.strip() for part in value.split(",")]
+        if not all(part.isdigit() for part in parts):
             raise ValueError(f"gpus must be 'all', device indices like '0,1', or 'none': {value!r}")
-        return value
+        return ",".join(parts)
 
     extra_args: tuple[str, ...] = ()
 

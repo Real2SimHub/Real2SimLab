@@ -183,6 +183,21 @@ def test_pixel_scorer_does_not_blame_the_delivery_for_the_reference(tmp_path: Pa
     assert scorer_failure(scorer, short) is None
 
 
+def _instinct_only() -> bool:
+    """Whether every GPU ROCm shows is a CDNA (Instinct) one: gfx908, gfx90a, gfx94x, gfx95x."""
+    from real2simlab.sandbox.docker import KFD_TOPOLOGY, is_rocm_host
+
+    if not is_rocm_host():
+        return False
+    versions = [
+        int(line.split()[1])
+        for properties in KFD_TOPOLOGY.glob("*/properties")
+        for line in properties.read_text().splitlines()
+        if line.startswith("gfx_target_version ") and line.split()[1] != "0"
+    ]
+    return bool(versions) and all(v in (90008, 90010) or 90400 <= v < 100000 for v in versions)
+
+
 @pytest.mark.docker
 @pytest.mark.slow
 @needs_video
@@ -190,6 +205,8 @@ def test_pixel_scorer_does_not_blame_the_delivery_for_the_reference(tmp_path: Pa
 def test_blender_twin_end_to_end(pcg_tasks: Path, tmp_path: Path, docker_backend: Any) -> None:
     if not docker_image_ready("ghcr.io/real2simhub/r2s-blender-4.0:1.0"):
         pytest.skip("r2s env build r2s-blender-4.0")
+    if _instinct_only():
+        pytest.skip("the example renders with EEVEE, which needs OpenGL: Instinct GPUs have none")
     from real2simlab.orchestrate import parse_experiment, run_experiment
 
     twins = ROOT / "examples" / "twins" / "physcodegym"

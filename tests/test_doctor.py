@@ -347,8 +347,10 @@ def test_docker_gpus_are_judged_by_docker_not_by_this_host(
 ) -> None:
     """This host's nvidia-smi fails (no driver here, or a sandbox without its devices) while
     Docker's daemon has GPUs: whether Docker runs GPU containers is found out through Docker."""
+    from real2simlab.sandbox import docker as docker_module
     from real2simlab.sandbox.docker import DockerBackend
 
+    monkeypatch.setattr(docker_module, "KFD", tmp_path / "no-kfd")  # an NVIDIA host
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     _script(bin_dir / "nvidia-smi", "echo 'NVIDIA-SMI has failed'\nexit 9\n")
@@ -366,6 +368,31 @@ def test_docker_gpus_are_judged_by_docker_not_by_this_host(
     assert docker_gpu["ok"] is ok and "on this host" not in docker_gpu["detail"], docker_gpu
     assert ("NVIDIA Test GPU" in docker_gpu["detail"]) is ok or "status 1" in docker_gpu["detail"]
     assert not checks["gpu via bwrap"]["ok"]  # bwrap uses this host's driver and devices
+
+
+def test_docker_gpus_on_an_amd_host_are_not_told_about_nvidia(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """On a ROCm host the GPU check's failures and its untried state name the ROCm devices and
+    driver, not the NVIDIA Container Toolkit."""
+    from real2simlab.doctor import docker_gpu_check
+    from real2simlab.sandbox import docker as docker_module
+
+    kfd = tmp_path / "kfd"
+    kfd.touch()
+    (tmp_path / "dri").mkdir()
+    monkeypatch.setattr(docker_module, "KFD", kfd)
+    monkeypatch.setattr(docker_module, "NVIDIA_CTL", tmp_path / "no-nvidiactl")
+    monkeypatch.setattr(docker_module, "DRI", tmp_path / "dri")
+    docker = str(_script(tmp_path / "docker", FAKE_DOCKER))
+    monkeypatch.setenv("R2S_DOCKER", docker)
+    monkeypatch.setenv("R2S_FAKE_GPU_STATUS", "1")
+    failed = docker_gpu_check(docker, ["r2s-python"])
+    untried = docker_gpu_check(docker, [])
+    assert not failed.ok and "amdgpu" in (failed.fix or ""), failed
+    assert untried.ok and str(kfd) in untried.detail, untried
+    for check in (failed, untried):
+        assert "NVIDIA" not in check.detail + (check.fix or ""), check
 
 
 CANNOT_CONNECT = (
