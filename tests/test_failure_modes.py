@@ -1307,7 +1307,7 @@ def test_the_reward_command_fails_when_the_host_cannot_write(
     result = subprocess.run(
         [sys.executable, "-m", "real2simlab.cli.main", "train", "reward", "--task",
          str(train_task), "--solution", str(solution), "--backend", "local", "--json"],
-        capture_output=True, text=True, preexec_fn=limit, check=False,
+        env=_env_without_coverage(), capture_output=True, text=True, preexec_fn=limit, check=False,
     )  # fmt: skip
     assert result.returncode != 0, result.stdout
     assert '"reward"' not in result.stdout and "error:" in result.stderr
@@ -3937,7 +3937,8 @@ def test_a_program_printing_past_the_file_size_limit_gets_its_reward(
 
     done = subprocess.run(
         [*argv[:-1], str(tmp_path / "limited")],
-        capture_output=True, text=True, timeout=300, check=False, preexec_fn=limited,
+        env=_env_without_coverage(), capture_output=True, text=True, timeout=300, check=False,
+        preexec_fn=limited,
     )  # fmt: skip
     assert done.returncode == 0 and "1.0000" in done.stdout, done.stdout + done.stderr
     log = (tmp_path / "limited" / "runs" / "run" / "log.txt").read_bytes()
@@ -3968,7 +3969,8 @@ def test_a_program_flooding_its_output_under_a_file_size_limit_fails_on_its_own(
     done = subprocess.run(
         [sys.executable, "-m", "real2simlab.cli.main", "train", "reward", "--task", str(task),
          "--solution", str(program), "--backend", "local", "--work", str(tmp_path / "work")],
-        capture_output=True, text=True, timeout=300, check=False, preexec_fn=limited,
+        env=_env_without_coverage(), capture_output=True, text=True, timeout=300, check=False,
+        preexec_fn=limited,
     )  # fmt: skip
     assert done.returncode == 0, done.stdout + done.stderr
     assert "0.0000" in done.stdout and "timed_out" in done.stdout, done.stdout
@@ -4047,13 +4049,24 @@ def test_a_write_the_program_survives_at_the_size_limit_is_not_a_reward_of_0(
 
     done = subprocess.run(
         [*argv[:-1], str(tmp_path / "limited")],
-        capture_output=True, text=True, timeout=300, check=False, preexec_fn=limited,
+        env=_env_without_coverage(), capture_output=True, text=True, timeout=300, check=False,
+        preexec_fn=limited,
     )  # fmt: skip
     log = (tmp_path / "limited" / "runs" / "run" / "log.txt").read_text()
     assert "could not save output" in log and "File too large" in log, log
     assert done.returncode == 1, done.stdout + done.stderr
     assert "file-size limit" in done.stdout + done.stderr, done.stdout + done.stderr
     assert "0.0000" not in done.stdout
+
+
+def _env_without_coverage() -> dict[str, str]:
+    """This process's environment without ``COVERAGE_*``: CI traces child processes
+    (``patch = subprocess``), which slows them down and fails to save its data file under a
+    small ``RLIMIT_FSIZE``."""
+    return {
+        **{k: v for k, v in os.environ.items() if not k.startswith("COVERAGE_")},
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
 
 
 SCRATCH_FILES = {
@@ -4076,28 +4089,48 @@ def test_a_write_the_file_size_limit_stops_is_never_a_reward_of_0(
     import resource
 
     task = _copy(bouncing_task, tmp_path / "task")
-    data = read_task_config(task / "task.toml").to_json()
-    data["delivery"]["run_timeout_s"] = 5  # a short time limit, for the program that retries
-    write_task_config(TaskConfig.model_validate(data), task / "task.toml")
-    write = f"with {SCRATCH_FILES[where]} as scratch:\n    scratch.write(b'x' * 200_000)\n"
     if ending == "retries":
-        retried = "".join(f"        {line}\n" for line in write.splitlines())
-        write = f"while True:\n    try:\n{retried}        break\n"
-        write += "    except OSError:\n        time.sleep(0.2)\n"
-    program = _truth_program(bouncing_task, tmp_path / "program", "import os, tempfile, time\n"
-                             + write)  # fmt: skip
+        # Open once outside the retry loop: re-opening with 'wb' on every attempt truncates
+        # scratch.bin back to 0 bytes, so a timeout signal landing between open() and write()
+        # leaves the file under the limit.
+        write = (
+            f"with {SCRATCH_FILES[where]} as scratch:\n"
+            "    while True:\n"
+            "        try:\n"
+            "            scratch.write(b'x' * 200_000)\n"
+            "            break\n"
+            "        except OSError:\n"
+            "            time.sleep(0.2)\n"
+        )
+    else:
+        write = f"with {SCRATCH_FILES[where]} as scratch:\n    scratch.write(b'x' * 200_000)\n"
+    # Run the scratch write before the bouncing-ball simulation so the limited run hits the
+    # file-size limit with only the standard library (before numpy/scipy imports can consume
+    # the short retry timeout on slow runners).
+    program = tmp_path / "program"
+    shutil.copytree(bouncing_task / "hidden" / "generator" / "program", program)
+    source = (program / "run.py").read_text(encoding="utf-8")
+    (program / "run.py").write_text(
+        "import os, tempfile, time\n" + write + "\n" + source, encoding="utf-8"
+    )
     argv = [sys.executable, "-m", "real2simlab.cli.main", "train", "reward", "--task",
             str(task), "--solution", str(program), "--backend", "local",
             "--work", str(tmp_path / "work")]  # fmt: skip
     normal = subprocess.run(argv, capture_output=True, text=True, timeout=300, check=False)
     assert normal.returncode == 0 and "1.0000" in normal.stdout, normal.stdout + normal.stderr
 
+    # Tighten the timeout only for the limited run, after the normal run has finished.
+    data = read_task_config(task / "task.toml").to_json()
+    data["delivery"]["run_timeout_s"] = 5  # a short time limit, for the program that retries
+    write_task_config(TaskConfig.model_validate(data), task / "task.toml")
+
     def limited() -> None:
         resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024, 64 * 1024))
 
     done = subprocess.run(
         [*argv[:-1], str(tmp_path / "limited")],
-        capture_output=True, text=True, timeout=300, check=False, preexec_fn=limited,
+        env=_env_without_coverage(), capture_output=True, text=True, timeout=300, check=False,
+        preexec_fn=limited,
     )  # fmt: skip
     record = json.loads((tmp_path / "limited" / "runs" / "run" / "run_record.json").read_text())
     assert record["status"] == "infra_error", record
@@ -6406,12 +6439,13 @@ def test_a_storage_failure_while_claiming_a_run_directory_leaves_it_usable(
     argv = [sys.executable, "-m", "real2simlab.cli.main", "eval", "--tasks", str(bouncing_task),
             "--method", "oracle", "--backend", "local", "--out", str(out)]  # fmt: skip
     env = {**os.environ, "PYTHONPATH": here, "PYTHONDONTWRITEBYTECODE": "1"}  # see conftest
+    limited_env = {**_env_without_coverage(), "PYTHONPATH": here}
 
     def limited() -> None:
         signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
         resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
 
-    first = subprocess.run(argv, env=env, capture_output=True, text=True, check=False,
+    first = subprocess.run(argv, env=limited_env, capture_output=True, text=True, check=False,
                            preexec_fn=limited, stdin=subprocess.DEVNULL, timeout=300)  # fmt: skip
     assert first.returncode == 1 and "run the same command again" in first.stderr, first.stderr
     again = subprocess.run(argv, env=env, capture_output=True, text=True, check=False,
@@ -6568,12 +6602,8 @@ def _in_a_new_process(
             resource.setrlimit(resource.RLIMIT_FSIZE, (max_file_size, max_file_size))
 
     here = str(Path(__file__).resolve().parents[1])
-    env = {**os.environ, "PYTHONPATH": here, "PYTHONDONTWRITEBYTECODE": "1"}  # see conftest
-    if max_file_size is not None:
-        # CI measures the processes tests start (coverage's patch = subprocess): under the
-        # limit coverage cannot save its data file and prints a traceback at exit, so the child
-        # runs without it.
-        env = {name: value for name, value in env.items() if not name.startswith("COVERAGE_")}
+    base = _env_without_coverage() if max_file_size is not None else os.environ
+    env = {**base, "PYTHONPATH": here, "PYTHONDONTWRITEBYTECODE": "1"}  # see conftest
     return subprocess.run([sys.executable, *argv], env=env,
                           capture_output=True, text=True, check=False, preexec_fn=limited,
                           stdin=subprocess.DEVNULL, timeout=300)  # fmt: skip
