@@ -87,8 +87,9 @@ Runtime of every task: `r2s-video2world` (Python 3.11, ManiSkill 3.0.1, SAPIEN 3
 second interpreter at `/opt/v2w-twin/bin/python` with MuJoCo 3.11.0 and NumPy 1.26.4 for the
 twin and cloth profiles), built locally and never published (`widowx250s` declares no license).
 The physics runs on the CPU, but SAPIEN needs a Vulkan device to load meshes: the ManiSkill
-tasks ask for an NVIDIA GPU through the NVIDIA Container Toolkit. Codex gets the same stack
-through `r2s-agent-codex-video2world`.
+tasks ask for an NVIDIA GPU through the NVIDIA Container Toolkit (on AMD GPUs see
+[AMD GPUs (ROCm)](#amd-gpus-rocm)). Codex gets the same stack through
+`r2s-agent-codex-video2world`.
 
 ```bash
 r2s env build r2s-video2world r2s-agent-codex-video2world
@@ -173,6 +174,23 @@ say why they differ: they were not re-simulated with the released code
 earlier package (`har_refresh.original_execution`). `tests/test_video2world.py` checks S on
 Push-T and G on every sample. Read DROID scores with this in mind: the released reference
 itself scores 0.58 to 0.89 there.
+
+## AMD GPUs (ROCm)
+
+On an AMD host the ManiSkill evaluators' container gets no GPU: SAPIEN loads meshes through
+Mesa's lavapipe on the CPU, which `r2s-video2world` takes from bookworm-backports (Debian 12's
+own is too old for SAPIEN 3.0.3). A GPU's render node would add RADV, which SAPIEN prefers and
+which cannot render on AMD Instinct (CDNA) GPUs, so give agents no GPU there either:
+
+```bash
+r2s eval --tasks tasks/v2w --method codex=codex:image=r2s-agent-codex-video2world,gpus=none \
+  --out runs/v2w
+```
+
+The MuJoCo evaluators need no GPU; the Isaac Sim evaluators need NVIDIA's Isaac Sim and do not
+run on AMD. Tested on AMD Instinct MI325X: `tests/test_video2world.py` reproduces the shipped
+records on lavapipe (Push-T's S and every sample's G within 0.002), and a Codex run on
+`twin_pusht_demo_0` with `gpus=none` delivered a package that was scored.
 
 ## Use from another benchmark
 
