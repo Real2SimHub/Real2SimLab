@@ -36,7 +36,8 @@ from their public sources with its `scripts/prepare_videos.py`; the adapter repo
 Delivery follows 4DCodeBench's own convention: `solution/build.sh` writes `world/` at fixed
 paths (`/workspace/solution`, `/workspace/world`); the task statement is the official
 `TASK.md` with its paths filled in, and `world-format.md` and `render-settings.md` are in
-`visible/docs/`. Runs need the official agent image (`4dcb/agent:dev`, CUDA 13, Blender 5.2):
+`visible/docs/`. Runs need the official agent image (`4dcb/agent:dev`, CUDA 13, Blender 5.2; on
+AMD GPUs see [AMD GPUs (ROCm)](#amd-gpus-rocm)):
 
 ```bash
 cd ~/.cache/real2simlab/vendor/4DCodeBench@6c466be34107
@@ -54,6 +55,62 @@ r2s eval --tasks tasks/synthetic --method codex:image=4dcb/agent:dev --out runs/
 
 `examples/experiments/demo-4dcodebench.toml` runs Codex on three synthetic cases (official
 protocol) and one frozen re-run.
+
+## AMD GPUs (ROCm)
+
+On AMD Instinct GPUs, build the scorer and the agent's base image from ROCm variants of the
+official Dockerfiles, written next to them in your checkout by the edits below (the Lab ships no
+copy of 4DCodeBench's files); the official agent Dockerfile builds on the base unchanged. The
+images keep their tags, so the scorer plugin and `--method codex:image=4dcb/agent:dev` use them
+as they are, and the `docker` backend gives their containers the GPUs
+([AMD GPUs](../guides/platforms.md#amd-gpus-rocm)). Set `GPU_ARCH` to your GPU's architecture
+(`rocminfo | grep -m1 -o 'gfx[0-9a-f]*'`; gfx942 for MI300-series):
+
+```bash
+cd ~/.cache/real2simlab/vendor/4DCodeBench@6c466be34107
+GPU_ARCH=gfx942
+ROCM_IMAGE=rocm/dev-ubuntu-24.04:7.2.4-complete
+ROCM_WHEELS=https://download.pytorch.org/whl/rocm7.2
+sed -e "s#^FROM nvidia/cuda:.*#FROM $ROCM_IMAGE#" \
+    -e '/NVIDIA_VISIBLE_DEVICES\|NVIDIA_DRIVER_CAPABILITIES/d' \
+    -e "s#install --no-cache-dir bpy==5.2.0 torch==2.13.0 #install --no-cache-dir --extra-index-url $ROCM_WHEELS bpy==5.2.0 torch==2.13.0+rocm7.2 #" \
+    harness/base/Dockerfile > harness/base/Dockerfile.rocm
+sed -e 's#^nvdiffrast @ .*#nvdiffrast @ git+https://github.com/PhysicalAI-AIM/nvdiffrast@11e84cc179f8afa52e4e31d0b40a99df5f629f63#' \
+    -e 's#^flex-gemm @ .*#flex-gemm @ git+https://github.com/PhysicalAI-AIM/FlexGEMM@c8939d6a35c0e24b68db7dd959ff80d49dae14a7#' \
+    harness/scorer/requirements-cuda.txt > harness/scorer/requirements-rocm.txt
+sed -e "s#^FROM pytorch/pytorch:.*#FROM $ROCM_IMAGE#" \
+    -e '/^ENV DEBIAN_FRONTEND/i ARG GPU_ARCH=gfx942' \
+    -e '/NVIDIA_VISIBLE_DEVICES\|NVIDIA_DRIVER_CAPABILITIES/d' \
+    -e 's#TORCH_CUDA_ARCH_LIST=.*#PYTORCH_ROCM_ARCH=${GPU_ARCH} GPU_ARCHS=${GPU_ARCH}#' \
+    -e 's#^    ffmpeg \\$#    python3 python3-dev python3-pip python-is-python3 ffmpeg \\#' \
+    -e "/^COPY harness\/scorer\/requirements/i RUN pip install --no-cache-dir torch==2.13.0 torchvision==0.28.0 --index-url $ROCM_WHEELS" \
+    -e 's#requirements/requirements-cuda.txt#requirements/requirements-rocm.txt#' \
+    harness/scorer/Dockerfile > harness/scorer/Dockerfile.rocm
+docker build -t 4dcb/sim-base:dev -f harness/base/Dockerfile.rocm .
+docker build -t 4dcb/agent:dev -f harness/agent/Dockerfile .
+docker build -t 4dcb/scorer:dev --build-arg GPU_ARCH="$GPU_ARCH" -f harness/scorer/Dockerfile.rocm .
+```
+
+- **Scorer:** `rocm/dev-ubuntu-24.04:7.2.4-complete` with Python, the pinned torch 2.13.0 and
+  torchvision 0.28.0 as their ROCm 7.2 wheels, ROCm ports of nvdiffrast
+  ([`PhysicalAI-AIM/nvdiffrast@11e84cc`](https://github.com/PhysicalAI-AIM/nvdiffrast/tree/11e84cc179f8afa52e4e31d0b40a99df5f629f63))
+  and FlexGEMM
+  ([`PhysicalAI-AIM/FlexGEMM@c8939d6`](https://github.com/PhysicalAI-AIM/FlexGEMM/tree/c8939d6a35c0e24b68db7dd959ff80d49dae14a7)),
+  and pytorch3d built from its pinned commit through torch's hipify, for the architecture
+  `GPU_ARCH` names (`PYTORCH_ROCM_ARCH`, `GPU_ARCHS`).
+- **Agent:** only PyTorch moves to ROCm; Blender 5.2, bpy, Taichi and Warp keep their pins and run
+  on the CPU. Blender 5.2's Cycles HIP takes RDNA GPUs only, so Instinct GPUs give Cycles no
+  device: tell the agent in the task statement to render with `scene.cycles.device = "CPU"` at
+  the official resolution, samples and denoising. On 8 cores a `B_30` frame (1280×720, 128
+  samples, denoised) took about 14 s.
+- **GPUs:** as on NVIDIA, the scorer's container gets every GPU, and a task's twins and agents
+  get the indices its `gpus` names, as `HIP_VISIBLE_DEVICES`. torch then sees only those, while
+  `rocminfo`, which reads the HSA layer, still lists all of them.
+
+Tested on AMD Instinct MI325X: `test_official_scorer_sanity` passes with the ROCm scorer image
+(`B_30`'s reference world scores 1.0 on the six model-free metrics), and a Codex agent's
+delivery for `B_30` (official protocol), re-run frozen under the task's limits (8 CPUs, 32 GB,
+one GPU, 1800 s), finished in 791 s and was scored by the ROCm scorer.
 
 ## The official scorer
 
