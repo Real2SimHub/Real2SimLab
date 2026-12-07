@@ -1,8 +1,9 @@
 # r2s-video2world: Video2World's ManiSkill / SAPIEN and MuJoCo evaluation environment. First the
 # `sim` extra of its pyproject at the versions its reference results were produced with (torch,
 # unpinned there, is pinned here, CPU build: physics runs on PhysX CPU). SAPIEN still needs a Vulkan device to load
-# meshes: the NVIDIA GPU, through the NVIDIA Container Toolkit (graphics capability, set below);
-# Debian 12's Mesa lavapipe (installed) is too old for SAPIEN 3.0.3. Used by
+# meshes: the NVIDIA GPU, through the NVIDIA Container Toolkit (graphics capability, set below),
+# or, on AMD hosts, Mesa's lavapipe on the CPU: from bookworm-backports, as Debian 12's own is too
+# old for SAPIEN 3.0.3. Used by
 # the `video2world` scorer and by agents that validate and replay their packages. The benchmark's
 # code is not in the image: the scorer mounts the pinned checkout, and agents get only the
 # video2sim library in their workspace.
@@ -14,9 +15,11 @@ ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 ARG TORCH_VERSION=2.15.0
 RUN if [ -n "${APT_MIRROR}" ]; then \
         sed -i "s|http://deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; fi \
+    && echo "deb ${APT_MIRROR:-http://deb.debian.org}/debian bookworm-backports main" \
+        > /etc/apt/sources.list.d/backports.list \
     && apt-get update \
-    && apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers libegl1 libgl1 \
-       libglib2.0-0 \
+    && apt-get install -y --no-install-recommends -t bookworm-backports libvulkan1 \
+       mesa-vulkan-drivers libegl1 libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir --index-url "${TORCH_INDEX_URL}" --extra-index-url "${PIP_INDEX_URL}" \
         "torch==${TORCH_VERSION}+cpu" \

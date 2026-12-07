@@ -491,6 +491,10 @@ The first public release: a unified platform for real-to-simulation.
   NVIDIA runtime and failed there; device indices set `HIP_VISIBLE_DEVICES`, and an index the
   host does not have is refused. An AMD CPU with integrated graphics beside an NVIDIA GPU keeps
   `--gpus`.
+- Video2World's SAPIEN (ManiSkill) evaluators on AMD hosts: their container gets no GPU and
+  SAPIEN renders on Mesa's lavapipe, on the CPU, as AMD Instinct GPUs have no graphics pipeline;
+  `r2s-video2world` takes Mesa from bookworm-backports, as Debian 12's own is too old for
+  SAPIEN 3.0.3.
 - Runtime images are pulled when missing (from the project's GitHub Container Registry, or
   registry mirrors through `R2S_IMAGE_MIRRORS`) or built locally; `r2s env unpack --from-url`
   brings an image to machines without Docker.
@@ -683,10 +687,10 @@ The first public release: a unified platform for real-to-simulation.
 - 4DCodeBench (the official scorer in its own image, plus frozen re-runs scored by Lab metrics).
 - 4DCodeBench on AMD GPUs (ROCm): edits that turn the pinned checkout's scorer and agent-base
   Dockerfiles into ROCm variants, built under the official tags
-  (`docs/benchmarks/fourdcodebench.md`); the agent renders with Cycles on the CPU. A scorer built for ROCm that fails on the GPU (nvdiffrast's
-  `HIP error`, MIOpen running out of memory or failing internally) is an infrastructure error,
-  not the world's 0, as its CUDA errors already were; MIOpen statuses a bad input can cause
-  stay the world's result.
+  (`docs/benchmarks/fourdcodebench.md`); the agent renders with Cycles on the CPU. A scorer
+  built for ROCm that fails on the GPU (nvdiffrast's `HIP error`, MIOpen running out of memory
+  or failing internally) is an infrastructure error, not the world's 0, as its CUDA errors
+  already were; MIOpen statuses a bad input can cause stay the world's result.
 - PhysCodeGym (Blender scene programs scored with the official pixel and motion metrics).
 - PhySimCode (2D simulated physics: the frozen program must regenerate the video; PhySimCode's
   own parameter recovery), with the `r2s-physimcode` image.

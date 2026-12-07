@@ -66,7 +66,6 @@ as they are, and the `docker` backend gives their containers the GPUs
 ([AMD GPUs](../guides/platforms.md#amd-gpus-rocm)). Set `GPU_ARCH` to your GPU's architecture
 (`rocminfo | grep -m1 -o 'gfx[0-9a-f]*'`; gfx942 for MI300-series):
 
-<!-- rocm-build -->
 ```bash
 cd ~/.cache/real2simlab/vendor/4DCodeBench@6c466be34107
 GPU_ARCH=gfx942
@@ -91,7 +90,6 @@ docker build -t 4dcb/sim-base:dev -f harness/base/Dockerfile.rocm .
 docker build -t 4dcb/agent:dev -f harness/agent/Dockerfile .
 docker build -t 4dcb/scorer:dev --build-arg GPU_ARCH="$GPU_ARCH" -f harness/scorer/Dockerfile.rocm .
 ```
-<!-- /rocm-build -->
 
 - **Scorer:** `rocm/dev-ubuntu-24.04:7.2.4-complete` with Python, the pinned torch 2.13.0 and
   torchvision 0.28.0 as their ROCm 7.2 wheels, ROCm ports of nvdiffrast
